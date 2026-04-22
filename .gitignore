@@ -1,0 +1,30 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Node stuffs
+web/node_modules/
+web/public/
+
+# Virtual environments
+.venv
+
+# Models (quite large, download during setup)
+server/models/
+
+# Things we calculate on setup
+server/embeddings.npy
+server/chunks.json
+
+# Some things, we keep to ourselves
+CLAUDE.md
+.claude/
+memory/
+
+# Pesky Mac things
+.DS_Store
+info/.DS_Store
