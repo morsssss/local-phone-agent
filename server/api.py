@@ -35,6 +35,8 @@ SYSTEM_PROMPT = (
     "Responses should be shorter than twenty words unless more is truly necessary to answer the user's question."
 )
 
+# HTTP SSE version of transcription, kept for reference. Receives raw Float32 PCM
+# in the request body and streams back JSON tokens as Server-Sent Events.
 @app.post("/transcribe")
 async def transcribe(request: Request):
     audio_numpy = np.frombuffer(await request.body(), dtype=np.float32)
@@ -45,6 +47,10 @@ async def transcribe(request: Request):
         yield "data: [DONE]\n\n"
     return StreamingResponse(tokens(), media_type="text/event-stream")
 
+# WebSocket endpoint for streaming transcription. During recording, the client sends
+# 1-second Float32 PCM chunks; each is transcribed immediately and tokens are streamed
+# back. On 'done', the full accumulated audio (with silence padding) is re-transcribed
+# for accuracy and the corrected text is sent before closing.
 @app.websocket("/ws/transcribe")
 async def transcribe_ws(websocket: WebSocket):
     await websocket.accept()
@@ -56,6 +62,7 @@ async def transcribe_ws(websocket: WebSocket):
             if message["type"] == "websocket.disconnect":
                 break
 
+            # Transcribe each incoming PCM chunk and stream tokens back immediately.
             if "bytes" in message:
                 chunk = np.frombuffer(message["bytes"], dtype=np.float32)
                 all_chunks.append(chunk)
@@ -83,6 +90,8 @@ async def transcribe_ws(websocket: WebSocket):
 class ChatRequest(BaseModel):
     messages: list[dict]
 
+# Embeds the query and returns the top-k most similar chunks from the health plan
+# document, using cosine similarity over pre-computed L2-normalized embeddings.
 def retrieve(query, k=3):
     inputs = embed_tokenizer.batch_encode_plus(
         [query], return_tensors="mlx", padding=True, truncation=True, max_length=256
@@ -93,6 +102,8 @@ def retrieve(query, k=3):
     top_k = np.argsort(scores)[-k:][::-1]
     return [rag_chunks[i] for i in top_k]
 
+# Retrieve relevant plan document passages via RAG, builds the prompt with a system
+# message containing that context, and streams the LLM response as Server-Sent Events.
 @app.post("/chat")
 async def chat(request: ChatRequest):
     user_query = next((m["content"] for m in reversed(request.messages) if m["role"] == "user"), "")
@@ -111,6 +122,9 @@ async def chat(request: ChatRequest):
 class TTSRequest(BaseModel):
     text: str
 
+# Generates speech for the given text and streams it back as length-prefixed WAV
+# chunks (4-byte big-endian size + WAV bytes), so the browser can begin playback
+# before generation is complete.
 @app.post("/generate")
 async def generate(request: TTSRequest):
     async def stream_audio():

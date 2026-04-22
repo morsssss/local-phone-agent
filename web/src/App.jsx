@@ -3,9 +3,14 @@ import './App.css';
 
 const API_BASE = 'http://localhost:8001';
 
-// Read length-prefixed binary chunks from a stream
+/*
+ * Reads length-prefixed binary chunks from a ReadableStream reader. The server
+ * sends each audio chunk as a 4-byte big-endian length followed by that many bytes
+ * of WAV data; this generator reassembles them correctly across network packet boundaries.
+ */
 async function* readChunks(reader) {
   let buf = new Uint8Array(0);
+
   while (true) {
     const { done, value } = await reader.read();
     if (value) {
@@ -14,12 +19,14 @@ async function* readChunks(reader) {
       merged.set(value, buf.length);
       buf = merged;
     }
+
     while (buf.length >= 4) {
       const size = new DataView(buf.buffer).getUint32(0, false);
       if (buf.length < 4 + size) break;
       yield buf.slice(4, 4 + size);
       buf = buf.slice(4 + size);
     }
+    
     if (done) break;
   }
 }
@@ -48,6 +55,11 @@ export default function App() {
     }
   }, [messages]);
 
+  /*
+   * Drains all accumulated PCM chunks from pcmRef and sends them as a single
+   * Float32Array buffer over the WebSocket. Called on a 1-second interval during
+   * recording, and once more before sending the 'done' signal.
+   */
   function sendPending() {
     const arrays = pcmRef.current.splice(0);
     if (!arrays.length || wsRef.current?.readyState !== WebSocket.OPEN) return;
@@ -58,7 +70,14 @@ export default function App() {
     wsRef.current.send(samples.buffer);
   }
 
+  /*
+   * Sets up the full audio capture pipeline: opens the mic, creates an AudioContext
+   * at 16 kHz, attaches an AudioWorklet to collect raw Float32 PCM, and opens a
+   * WebSocket to /ws/transcribe. Partial transcription tokens update the UI in real
+   * time; the final accurate transcription resolves a Promise in processAudio().
+   */
   async function startRecording() {
+    // Set up AudioContext, analyser, and AudioWorklet for 16 kHz PCM capture.
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     streamRef.current = stream;
 
@@ -78,6 +97,7 @@ export default function App() {
     accTextRef.current = '';
     inFinalPhaseRef.current = false;
 
+    // Open WebSocket and handle streaming transcription tokens from the server.
     const ws = new WebSocket('ws://localhost:8001/ws/transcribe');
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);
@@ -124,16 +144,24 @@ export default function App() {
             resolveTranscriptionRef.current(accTextRef.current);
             resolveTranscriptionRef.current = null;
           }
+
         }, 200);
       }
     };
+
     wsRef.current = ws;
 
+    // Start the 1-second chunk-send timer and silence detection loop.
     chunkTimerRef.current = setInterval(sendPending, 1000);
     setRecording(true);
     detectSilence(false);
   }
 
+  /*
+   * Runs on every animation frame to measure mic volume via the AnalyserNode. Once
+   * speech is detected (RMS above threshold), a 1-second silence timer is armed;
+   * if silence persists, stopRecording() is triggered automatically.
+   */
   function detectSilence(hasSpeech) {
     if (!streamRef.current?.active) return;
 
@@ -152,6 +180,10 @@ export default function App() {
     requestAnimationFrame(() => detectSilence(hasSpeech));
   }
 
+  /*
+   * Tears down the recording pipeline: cancels timers, stops mic tracks, and
+   * hands off to processAudio() for transcription finalization and LLM/TTS.
+   */
   function stopRecording() {
     clearTimeout(silenceTimerRef.current);
     silenceTimerRef.current = null;
@@ -162,6 +194,12 @@ export default function App() {
     processAudio();
   }
 
+  /*
+   * Finalizes transcription via the WebSocket, then sequentially calls the LLM
+   * for a streamed response and the TTS endpoint for audio. Each stage streams
+   * into the UI as data arrives; TTS chunks are scheduled on a Web Audio timeline
+   * so playback begins before generation is complete.
+   */
   async function processAudio() {
     setBusy(true);
 
@@ -171,6 +209,7 @@ export default function App() {
       resolveTranscriptionRef.current = resolve;
       wsRef.current.send('done');
     });
+
     wsRef.current.close();
     wsRef.current = null;
 
@@ -195,6 +234,7 @@ export default function App() {
     let fullResponse = '';
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
+    
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -230,6 +270,7 @@ export default function App() {
       scheduledEndTime = startTime + audioBuffer.duration;
     }
 
+    // Wait for all scheduled audio to finish before re-enabling the button.
     const remaining = scheduledEndTime - audioCtx.currentTime;
     if (remaining > 0) await new Promise(r => setTimeout(r, remaining * 1000));
 
