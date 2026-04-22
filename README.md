@@ -84,3 +84,6 @@ cd web && npm run dev
 ```
 
 Then open [http://localhost:3001](http://localhost:3001).
+
+## Future development
+Transcription streaming could be much, much better, with lower latency!
