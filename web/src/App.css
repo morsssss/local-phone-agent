@@ -19,14 +19,16 @@ header {
   font-weight: 600;
   color: rgb(187, 205, 50);
   border-bottom: 1px solid #1e293b;
+  max-width: 1044px;
 }
 
 .controls {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 16px;
   padding: 20px;
+  max-width: 1044px;
 }
 
 .mic-btn {
@@ -63,9 +65,11 @@ header {
 }
 
 .status {
+  position: absolute;
+  left: calc(50% + 110px);
   color: #64748b;
   font-size: 0.9rem;
-  min-width: 130px;
+  white-space: nowrap;
 }
 
 .conversation {

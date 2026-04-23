@@ -56,9 +56,10 @@ export default function App() {
   }, [messages]);
 
   /*
-   * Drains all accumulated PCM chunks from pcmRef and sends them as a single
-   * Float32Array buffer over the WebSocket. Called on a 1-second interval during
-   * recording, and once more before sending the 'done' signal.
+   * Drains all accumulated PCM chunks from pcmRef, converts them to 16-bit PCM
+   * (the format Voxtral expects), and sends as a single Int16Array buffer over
+   * the WebSocket. Called on a 1-second interval during recording, and once more
+   * before sending the 'done' signal.
    */
   function sendPending() {
     const arrays = pcmRef.current.splice(0);
@@ -67,7 +68,8 @@ export default function App() {
     const samples = new Float32Array(total);
     let offset = 0;
     for (const a of arrays) { samples.set(a, offset); offset += a.length; }
-    wsRef.current.send(samples.buffer);
+    const int16 = Int16Array.from(samples, v => Math.max(-32768, Math.min(32767, v * 32768)));
+    wsRef.current.send(int16.buffer);
   }
 
   /*
@@ -174,7 +176,7 @@ export default function App() {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     } else if (hasSpeech && !silenceTimerRef.current) {
-      silenceTimerRef.current = setTimeout(stopRecording, 1000);
+      silenceTimerRef.current = setTimeout(stopRecording, 1500);
     }
 
     requestAnimationFrame(() => detectSilence(hasSpeech));
@@ -288,7 +290,7 @@ export default function App() {
           disabled={busy}
           onClick={recording ? stopRecording : startRecording}
         >
-          {recording ? <><span className="pulse" /> I'm listening...</> : <>🎤 Speak</>}
+          {recording ? <><span className="pulse" /> 🦻 Listening</> : <>🎤 Click to speak</>}
         </button>
         <span className="status">{status}</span>
       </div>

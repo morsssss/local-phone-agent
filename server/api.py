@@ -35,11 +35,11 @@ SYSTEM_PROMPT = (
     "Responses should be shorter than twenty words unless more is truly necessary to answer the user's question."
 )
 
-# HTTP SSE version of transcription, kept for reference. Receives raw Float32 PCM
+# HTTP SSE version of transcription, kept for reference. Receives 16-bit PCM
 # in the request body and streams back JSON tokens as Server-Sent Events.
 @app.post("/transcribe")
 async def transcribe(request: Request):
-    audio_numpy = np.frombuffer(await request.body(), dtype=np.float32)
+    audio_numpy = np.frombuffer(await request.body(), dtype=np.int16).astype(np.float32) / 32768.0
     def tokens():
         for chunk in stt_model.generate(audio_numpy, stream=True, transcription_delay_ms=0):
             print(f"sending chunk: {chunk}")
@@ -48,7 +48,7 @@ async def transcribe(request: Request):
     return StreamingResponse(tokens(), media_type="text/event-stream")
 
 # WebSocket endpoint for streaming transcription. During recording, the client sends
-# 1-second Float32 PCM chunks; each is transcribed immediately and tokens are streamed
+# 1-second 16-bit PCM chunks; each is transcribed immediately and tokens are streamed
 # back. On 'done', the full accumulated audio (with silence padding) is re-transcribed
 # for accuracy and the corrected text is sent before closing.
 @app.websocket("/ws/transcribe")
@@ -64,7 +64,7 @@ async def transcribe_ws(websocket: WebSocket):
 
             # Transcribe each incoming PCM chunk and stream tokens back immediately.
             if "bytes" in message:
-                chunk = np.frombuffer(message["bytes"], dtype=np.float32)
+                chunk = np.frombuffer(message["bytes"], dtype=np.int16).astype(np.float32) / 32768.0
                 all_chunks.append(chunk)
 
                 for token in stt_model.generate(chunk, stream=True, transcription_delay_ms=100):
